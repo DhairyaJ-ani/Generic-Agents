@@ -18,16 +18,80 @@ Local models are cheap and fast, but unsupervised they can silently reduce scope
 | **explorer** | Local | Read-only repository investigation |
 | **browser-qa** | Local | Read-only local UI verification via Playwright |
 
-Agent definitions live in [`agents/`](agents/). Install globally:
+Agent definitions live in [`agents/`](agents/).
+
+## Setup
+
+Copy-paste, in order. Needs [OpenCode](https://opencode.ai), `git`, and [Ollama](https://ollama.com) for the local models.
+
+### 1. Install the agents (once per machine)
 
 ```bash
+git clone <this-repo-url> Generic-Agents && cd Generic-Agents
+mkdir -p ~/.config/opencode/agents
 cp agents/*.md ~/.config/opencode/agents/
 ```
 
+### 2. Configure OpenCode (once per machine)
+
+Merge this into `~/.config/opencode/opencode.json` (create it if missing). It makes `planner` the default agent, disables OpenCode's built-in agents, and sets context limits for the local model.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "planner",
+  "model": "claude-agent/claude-sonnet-5",
+  "agents": {
+    "build":   { "disabled": true },
+    "plan":    { "disabled": true },
+    "general": { "disabled": true },
+    "explore": { "disabled": true }
+  },
+  "providers": {
+    "ollama": {
+      "models": {
+        "orcarouter/Qwen4-35B-A3B-abliterated:mix-33g": {
+          "name": "Qwen4 35B-A3B (implementer)",
+          "limit": { "context": 32768, "output": 16384 },
+          "body": { "reasoning_effort": "off" }
+        }
+      }
+    }
+  }
+}
+```
+
+Then adjust to your own setup:
+
+- **Claude models** — `claude-agent/claude-sonnet-5` (used by `planner` and `reviewer`) is a provider/model ID. Replace it with whichever Claude provider you have connected (`opencode auth login`), and update the `model:` line in `agents/planner.md` and `agents/reviewer.md` to match.
+- **Local models** — `implementer` uses the Ollama model above; `explorer` and `browser-qa` use `ollama/qwen3-coder:30b`. Pull what you use (`ollama pull <model>`) or change the `model:` line in the agent files, and keep the `providers.ollama.models` entry in sync.
+- **Never commit API keys or tokens.** Credentials stay in OpenCode's own auth store, not in this repo.
+
+### 3. Add the workflow to a project
+
+From the target project's root:
+
+```bash
+G=/path/to/Generic-Agents
+cp $G/templates/{AGENTS,WORKFLOW,WORKFLOW_STATE}.md .
+mkdir -p workflow/tasks
+cp -r $G/templates/{START_HERE,MODES,RISK_CLASSIFICATION,MODEL_NOTES}.md workflow/
+mkdir -p workflow/templates && cp -r $G/templates/workflow/* workflow/templates/
+mkdir -p tools && cp -r $G/tools/agent-task-cli $G/tools/project_map.py tools/   # optional
+```
+
+Then edit `AGENTS.md`, `WORKFLOW_STATE.md` and `MODEL_NOTES.md` for the project (stack, test commands, risk areas) and run `opencode` in the project root. Check that the file paths referenced inside the templates match where you placed them.
+
+### Optional: sandbox
+
+[`generic-sandbox/`](generic-sandbox/) runs OpenCode with a local Ollama model in rootless Podman (no network, read-only root). See its README: `./setup.sh`, then `./run-sandbox.sh <project-dir> [model]`.
+
 ## Workflow
 
-Understand → Investigate→ Design → Work order → Preflight → Authorize
+```
+Understand → Investigate → Design → Work order → Preflight → Authorize
   → Implement → Independent review → Correct → Test → Verify → Report
+```
 
 Every task gets its own folder under `workflow/tasks/<task-id>/`, with a written work order (`PLAN.md`), implementation evidence, independent review findings, and test results — a durable record, not a chat transcript.
 
