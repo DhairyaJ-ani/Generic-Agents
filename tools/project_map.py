@@ -113,33 +113,70 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Project Map</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <style>
-  body { margin:0; font-family: system-ui, sans-serif; background:#111; color:#eee; }
-  #legend { position:fixed; top:10px; left:10px; background:#222; padding:10px; border-radius:6px; font-size:13px; }
-  .legend-item { display:flex; align-items:center; gap:6px; margin:3px 0; }
-  .swatch { width:12px; height:12px; border-radius:50%; }
-  text { fill:#ddd; font-size:10px; pointer-events:none; }
-  .link { stroke:#555; stroke-opacity:0.6; }
-  circle { stroke:#000; stroke-width:1px; cursor:pointer; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin:0; padding:0; overflow:hidden; width:100%; height:100%;
+    font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(ellipse at 50% 40%, #1a1d24 0%, #0d0f13 70%);
+    color:#e8e8ec;
+  }
+  svg { position:fixed; top:0; left:0; width:100vw; height:100vh; display:block; }
+  #legend {
+    position:fixed; top:16px; left:16px;
+    background: rgba(24,26,32,0.85); backdrop-filter: blur(8px);
+    padding:14px 16px; border-radius:10px; font-size:12.5px;
+    border: 1px solid rgba(255,255,255,0.08);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }
+  #legend b { font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:#9a9fae; font-weight:600; }
+  .legend-item { display:flex; align-items:center; gap:8px; margin:5px 0; }
+  .swatch { width:11px; height:11px; border-radius:50%; flex-shrink:0; }
+  #hint {
+    position:fixed; bottom:16px; left:16px; font-size:11.5px; color:#6b7080;
+    background: rgba(24,26,32,0.7); padding:6px 10px; border-radius:6px;
+  }
+  text {
+    fill:#c7cad3; font-size:10.5px; font-weight:500; pointer-events:none;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  }
+  .link { stroke:#4a4e5c; stroke-opacity:0.45; fill:none; }
+  circle { cursor:grab; }
+  circle:active { cursor:grabbing; }
 </style></head>
 <body>
 <div id="legend">
   <b>Risk</b>
-  <div class="legend-item"><div class="swatch" style="background:#e74c3c"></div>Critical</div>
-  <div class="legend-item"><div class="swatch" style="background:#e67e22"></div>High</div>
-  <div class="legend-item"><div class="swatch" style="background:#f1c40f"></div>Medium</div>
-  <div class="legend-item"><div class="swatch" style="background:#2ecc71"></div>Low</div>
-  <div class="legend-item"><div class="swatch" style="background:#7f8c8d"></div>Unclassified</div>
-  <b style="display:block;margin-top:8px;">Border = agent history</b>
-  <div class="legend-item"><div class="swatch" style="background:none;border:3px solid #e74c3c"></div>Flagged run</div>
-  <div class="legend-item"><div class="swatch" style="background:none;border:3px solid #2ecc71"></div>Clean run</div>
+  <div class="legend-item"><div class="swatch" style="background:#ff5c5c"></div>Critical</div>
+  <div class="legend-item"><div class="swatch" style="background:#ff9f43"></div>High</div>
+  <div class="legend-item"><div class="swatch" style="background:#ffd93d"></div>Medium</div>
+  <div class="legend-item"><div class="swatch" style="background:#4ade80"></div>Low</div>
+  <div class="legend-item"><div class="swatch" style="background:#6b7080"></div>Unclassified</div>
+  <b style="display:block;margin-top:10px;">Ring = agent history</b>
+  <div class="legend-item"><div class="swatch" style="background:none;border:2.5px solid #ff5c5c"></div>Flagged run</div>
+  <div class="legend-item"><div class="swatch" style="background:none;border:2.5px solid #4ade80"></div>Clean run</div>
 </div>
+<div id="hint">Scroll to zoom · Drag background to pan · Drag a node to reposition</div>
 <svg width="100%" height="100%"></svg>
 <script>
 const data = __DATA__;
-const colors = {critical:"#e74c3c", high:"#e67e22", medium:"#f1c40f", low:"#2ecc71", unclassified:"#7f8c8d"};
-const borders = {flagged:"#e74c3c", clean:"#2ecc71", unknown:"#000"};
+const colors = {critical:"#ff5c5c", high:"#ff9f43", medium:"#ffd93d", low:"#4ade80", unclassified:"#6b7080"};
+const borders = {flagged:"#ff5c5c", clean:"#4ade80", unknown:"rgba(255,255,255,0.15)"};
 const svg = d3.select("svg");
 const width = window.innerWidth, height = window.innerHeight;
+const defs = svg.append("defs");
+
+const riskGradients = {critical:"#ff5c5c", high:"#ff9f43", medium:"#ffd93d", low:"#4ade80", unclassified:"#6b7080"};
+Object.entries(riskGradients).forEach(([key, color]) => {
+  const g = defs.append("radialGradient").attr("id", "grad-" + key).attr("cx","35%").attr("cy","35%");
+  g.append("stop").attr("offset","0%").attr("stop-color", d3.color(color).brighter(0.7));
+  g.append("stop").attr("offset","100%").attr("stop-color", color);
+});
+
+const dropShadow = defs.append("filter").attr("id","drop-shadow").attr("x","-50%").attr("y","-50%").attr("width","200%").attr("height","200%");
+dropShadow.append("feDropShadow").attr("dx",0).attr("dy",2).attr("stdDeviation",3).attr("flood-color","#000").attr("flood-opacity",0.5);
+
+const viewport = svg.append("g").attr("class","viewport");
+svg.call(d3.zoom().scaleExtent([0.15, 4]).on("zoom", (e) => viewport.attr("transform", e.transform)));
 const modules = [...new Set(data.nodes.map(d => d.module))];
 const moduleColor = d3.scaleOrdinal(d3.schemeTableau10).domain(modules);
 const moduleCenters = {};
@@ -161,8 +198,8 @@ const sim = d3.forceSimulation(data.nodes)
   .force("clusterY", d3.forceY(d => moduleCenters[d.module].y).strength(0.15));
 
 for (let i = 0; i < 300; i++) sim.tick();
-const link = svg.append("g").selectAll("line").data(data.edges).join("line").attr("class","link");
-const nodeGroup = svg.append("g").selectAll("g").data(data.nodes).join("g");
+const link = viewport.append("g").selectAll("path").data(data.edges).join("path").attr("class","link");
+const nodeGroup = viewport.append("g").selectAll("g").data(data.nodes).join("g");
 
 nodeGroup.append("circle")
   .attr("r", d => Math.min(6 + Math.sqrt(d.size)/2, 24) + 5)
@@ -173,18 +210,23 @@ nodeGroup.append("circle")
 
 const node = nodeGroup.append("circle")
   .attr("r", d => Math.min(6 + Math.sqrt(d.size)/2, 24))
-  .attr("fill", d => colors[d.risk] || colors.unclassified)
-  .attr("stroke", d => borders[d.status] || "#000")
-  .attr("stroke-width", d => d.status === "unknown" ? 1 : 3)
+  .attr("fill", d => "url(#grad-" + (d.risk in riskGradients ? d.risk : "unclassified") + ")")
+  .attr("filter", "url(#drop-shadow)")
+  .attr("stroke", d => borders[d.status] || "rgba(255,255,255,0.15)")
+  .attr("stroke-width", d => d.status === "unknown" ? 1.5 : 3)
 ;
 nodeGroup.call(d3.drag().on("start",(e,d)=>{if(!e.active)sim.alphaTarget(0.3).restart();d.fx=d.x;d.fy=d.y;})
     .on("drag",(e,d)=>{d.fx=e.x;d.fy=e.y;})
     .on("end",(e,d)=>{if(!e.active)sim.alphaTarget(0);d.fx=null;d.fy=null;}));
 nodeGroup.append("title").text(d => d.id + " — module: " + d.module + " — risk: " + d.risk + " — " + d.status);
-const label = svg.append("g").selectAll("text").data(data.nodes).join("text")
-  .text(d => d.id.split("/").pop()).attr("dy", -10).attr("text-anchor","middle");
+const label = viewport.append("g").selectAll("text").data(data.nodes).join("text")
+  .text(d => d.id.split("/").pop()).attr("dy", d => -(Math.min(6 + Math.sqrt(d.size)/2, 24) + 8)).attr("text-anchor","middle");
 sim.on("tick", () => {
-  link.attr("x1",d=>d.source.x).attr("y1",d=>d.source.y).attr("x2",d=>d.target.x).attr("y2",d=>d.target.y);
+  link.attr("d", d => {
+    const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+    const dr = Math.sqrt(dx*dx + dy*dy) * 1.4;
+    return `M${d.source.x},${d.source.y} A${dr},${dr} 0 0,1 ${d.target.x},${d.target.y}`;
+  });
   nodeGroup.attr("transform", d => `translate(${d.x},${d.y})`);
   label.attr("x",d=>d.x).attr("y",d=>d.y);
 });

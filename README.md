@@ -6,7 +6,7 @@ A disciplined, evidence-driven multi-agent engineering workflow for [OpenCode](h
 
 ## Why this exists
 
-Local models are cheap and fast, but unsupervised they can [silently reduce scope](link-to-your-findings-if-public), fabricate test results, or get stuck in reasoning loops. This framework assumes that, and builds verification in at every step rather than trusting self-reports.
+Local models are cheap and fast, but unsupervised they can silently reduce scope, fabricate test results, or get stuck in reasoning loops. This framework assumes that, and builds verification in at every step rather than trusting self-reports.
 
 ## Agents
 
@@ -19,16 +19,15 @@ Local models are cheap and fast, but unsupervised they can [silently reduce scop
 | **browser-qa** | Local | Read-only local UI verification via Playwright |
 
 Agent definitions live in [`agents/`](agents/). Install globally:
-\`\`\`bash
+
+```bash
 cp agents/*.md ~/.config/opencode/agents/
-\`\`\`
+```
 
 ## Workflow
 
-\`\`\`
-Understand → Investigate → Design → Work order → Preflight → Authorize
+Understand → Investigate→ Design → Work order → Preflight → Authorize
   → Implement → Independent review → Correct → Test → Verify → Report
-\`\`\`
 
 Every task gets its own folder under `workflow/tasks/<task-id>/`, with a written work order (`PLAN.md`), implementation evidence, independent review findings, and test results — a durable record, not a chat transcript.
 
