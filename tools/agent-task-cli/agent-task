@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# agent-task — git-worktree task isolation CLI.
+# Requires bash >= 4 and git >= 2.30. No state file: all state is derived from
+# `git worktree list` and the agent/<task-id> branch convention.
+set -u
+set -o pipefail
+
+PROG="agent-task"
+BRANCH_PREFIX="agent/"
+
+log() { printf '%s\n' "$*"; }
+err() { printf '%s: error: %s\n' "$PROG" "$*" >&2; }
+die() { err "$@"; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  agent-task start   <task-id>   Create worktree ../<repo>-<task-id> on branch agent/<task-id>.
+  agent-task finish  <task-id>   Review, confirm, and merge agent/<task-id> into the branch
+                                 currently checked out in the MAIN repo, then remove worktree.
+  agent-task list                List all agent/* worktrees with path and dirty status.
+  agent-task abandon <task-id>   Confirm, then remove worktree and delete branch without merging.
+
+Run start/finish from the MAIN repo (not a linked worktree).
+Exit codes: 0 success, 1 error, 2 usage error.
+USAGE
+}
+
+validate_task_id() {
+  local id="$1"
+  [[ -n "$id" ]] || die "task-id must not be empty"
+  [[ "$id" != */* && "$id" != *..* && "$id" != .* && "$id" != -* ]] \
+    || die "task-id '$id' must be a bare name (no '/' or '..', no leading '.' or '-')"
+  [[ "$id" != *[!A-Za-z0-9._-]* ]] || die "task-id '$id' has invalid characters"
+  [[ "$id" != *.lock ]] || die "task-id '$id' must not end with '.lock'"
+  git check-ref-format --normalize "refs/heads/${BRANCH_PREFIX}${id}" >/dev/null 2>&1 \
+    || die "task-id '$id' is not valid as part of a git branch name"
+}
+
+require_repo() {
+  git rev-parse --show-toplevel >/dev/null 2>&1 || die "not inside a git work tree"
+}
+
+require_main_repo() {
+  require_repo
+  local top; top="$(git rev-parse --show-toplevel)"
+  [[ ! -f "$top/.git" ]] || die "run '$PROG ${2:-<cmd>}' from the MAIN repository, not a linked worktree"
+}
+
+# Prints the path of the worktree that has branch agent/<id> checked out,
+# or returns non-zero if there is none.
+find_worktree() {
+  local id="$1" want="branch refs/heads/${BRANCH_PREFIX}${id}" path="" cur=""
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "worktree "*) cur="${line#worktree }" ;;
+      "$want") path="$cur" ;;
+    esac
+  done < <(git worktree list --porcelain)
+  [[ -n "$path" ]] || return 1
+  printf '%s\n' "$path"
+}
+
+emit_list_entry() {
+  local path="$1" branch="$2"
+  [[ -n "$path" && "$branch" == "${BRANCH_PREFIX}"* ]] || return 1
+  local dirty="clean"
+  [[ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]] && dirty="dirty"
+  printf '%-24s %s (%s)\n' "${branch#"$BRANCH_PREFIX"}" "$path" "$dirty"
+}
+
+confirm() {
+  local prompt="$1" answer=""
+  printf '%s [y/N]: ' "$prompt"
+  IFS= read -r answer || answer=""
+  [[ "$answer" == "y" || "$answer" == "Y" || "$answer" == "yes" ]]
+}
+
+cmd_start() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || { usage >&2; exit 2; }
+  validate_task_id "$id"
+  require_main_repo x start
+  [[ "$(git rev-parse --is-bare-repository)" == "false" ]] || die "repository must be non-bare"
+  git rev-parse --verify --quiet HEAD >/dev/null || die "repository must have at least one commit"
+  local branch="${BRANCH_PREFIX}${id}" parent target
+  git show-ref --verify --quiet "refs/heads/$branch" \
+    && die "branch '$branch' already exists; pick another task-id or finish/abandon it first"
+  local top; top="$(git rev-parse --show-toplevel)"
+  parent="$(dirname "$top")"
+  target="$parent/$(basename "$top")-$id"
+  [[ ! -e "$target" && ! -L "$target" ]] || die "worktree path already exists: $target"
+  git worktree add -b "$branch" "$target" HEAD || die "git worktree add failed"
+  log "created worktree $target on branch $branch"
+}
+
+cmd_finish() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || { usage >&2; exit 2; }
+  validate_task_id "$id"
+  require_main_repo x finish
+  local branch="${BRANCH_PREFIX}${id}"
+  git show-ref --verify --quiet "refs/heads/$branch" \
+    || die "no branch '$branch'; was task '$id' started? (try '$PROG list')"
+  local wt
+  wt="$(find_worktree "$id")" \
+    || die "no worktree for task '$id' (branch exists but worktree missing; try '$PROG abandon $id' or re-create it)"
+  local base
+  base="$(git symbolic-ref --quiet --short HEAD)" \
+    || die "main repo is in detached HEAD state; check out the branch to merge into first"
+  [[ "$base" != "$branch" ]] \
+    || die "main repo is already on '$branch'; check out the branch to merge into first"
+
+  log "reviewing task '$id': commits on $branch not in $base"
+  git log --oneline "${base}..${branch}" || true
+  log ""
+  log "diff stat ${base}..${branch}"
+  git diff "${base}..${branch}" --stat || true
+
+  if confirm "merge '$branch' into '$base' and remove worktree '$wt'?"; then
+    git merge "$branch" || die "merge of '$branch' into '$base' failed (conflict, or your uncommitted changes would be overwritten). The repository is left in whatever state 'git merge' left it — resolve it manually, or re-run after committing/stashing. Nothing was removed or deleted."
+    git worktree remove "$wt" \
+      || die "merged '$branch' into '$base', but failed to remove worktree '$wt' (uncommitted changes in it?). Commit or clean it there, then run 'git worktree remove $wt' manually."
+    git branch -d "$branch" \
+      || die "merged and removed worktree, but failed to delete branch '$branch'"
+    log "finished task '$id': merged $branch into $base, removed worktree, deleted branch"
+  else
+    log "rejected: nothing merged; worktree '$wt' and branch '$branch' left untouched"
+  fi
+}
+
+cmd_list() {
+  require_repo
+  local path="" branch="" count=0
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "worktree "*)
+        emit_list_entry "$path" "$branch" && count=$((count + 1))
+        path="${line#worktree }"; branch="" ;;
+      "branch refs/heads/"*) branch="${line#branch refs/heads/}" ;;
+    esac
+  done < <(git worktree list --porcelain)
+  emit_list_entry "$path" "$branch" && count=$((count + 1))
+  [[ "$count" -gt 0 ]] || log "no active agent worktrees"
+}
+
+cmd_abandon() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || { usage >&2; exit 2; }
+  validate_task_id "$id"
+  require_repo
+  local branch="${BRANCH_PREFIX}${id}"
+  local wt
+  wt="$(find_worktree "$id")" \
+    || die "no worktree for task '$id'; nothing to abandon (try '$PROG list')"
+  local state="clean"
+  [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]] \
+    && state="DIRTY — uncommitted changes in it will be LOST"
+  if confirm "abandon task '$id': remove worktree '$wt' and delete branch '$branch' ($state)?"; then
+    git worktree remove --force "$wt" || die "failed to remove worktree '$wt'"
+    git branch -D "$branch" || die "removed worktree but failed to delete branch '$branch'"
+    log "abandoned task '$id': removed worktree, deleted branch (no merge)"
+  else
+    log "kept worktree '$wt' and branch '$branch'"
+  fi
+}
+
+case "${1:-}" in
+  start)   shift; [[ $# -eq 1 ]] || { usage >&2; exit 2; }; cmd_start "$@" ;;
+  finish)  shift; [[ $# -eq 1 ]] || { usage >&2; exit 2; }; cmd_finish "$@" ;;
+  list)    shift; [[ $# -eq 0 ]] || { usage >&2; exit 2; }; cmd_list ;;
+  abandon) shift; [[ $# -eq 1 ]] || { usage >&2; exit 2; }; cmd_abandon "$@" ;;
+  -h|--help|help) usage ;;
+  "") usage >&2; exit 2 ;;
+  *) err "unknown command '${1}'"; usage >&2; exit 2 ;;
+esac
