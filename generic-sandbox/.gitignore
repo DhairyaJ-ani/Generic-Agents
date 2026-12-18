@@ -1,0 +1,5 @@
+bin/
+cache/
+runs/
+proxy/ollama.sock
+proxy/__pycache__/

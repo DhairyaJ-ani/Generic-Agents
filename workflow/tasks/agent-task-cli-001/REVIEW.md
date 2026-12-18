@@ -73,3 +73,19 @@ All 8 acceptance criteria are independently verified PASS via direct code trace 
 ## Session note: tooling gap discovered (out of scope for this task)
 
 While attempting the live merge-conflict test above, the planner (Claude Sonnet 5) directly confirmed a reproducible gap: in this interactive TUI session, ask-level permission prompts for shell commands containing `git` were not reaching the user for approval, both when the reviewer subagent attempted them and when the planner attempted them directly afterward. Plain non-git shell commands succeeded normally in both cases; commands became blocked specifically once `git` appeared in them, regardless of target directory (both inside and outside the project tree were affected). This is a permission-routing issue in the harness/session, not a defect in `agent-task` or in this task's review — it is noted here only because it was surfaced during this review and should be investigated before relying on interactive ask-level rules for shell/git commands again.
+
+## Live conflict-path verification (2026-12-18, run by user directly)
+
+Constructed a real conflict: two branches editing the same line of the same
+file, then ran `agent-task finish` against it.
+
+Result: `git merge` failed as expected, `die` fired with a clear message
+before any cleanup, the worktree and branch survived intact (`agent-task list`
+confirmed), and the main repo was left in git's standard native conflict
+state (`git status` showed the normal "unmerged paths... git merge --abort"
+guidance).
+
+Verdict: merge-conflict path — **PASS** (previously NOT DYNAMICALLY VERIFIED,
+now confirmed with real evidence).
+
+Overall task agent-task-cli-001: fully verified, no remaining gaps.
