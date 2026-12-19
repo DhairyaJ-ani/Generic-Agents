@@ -148,3 +148,15 @@ Do not delete task records. They are the evidence and history used to improve fu
 ## Operating rule
 
 A plan, agent dispatch, implementation claim, successful build or browser screenshot alone does not establish completion. Acceptance is evidence-based and remains planner-owned.
+
+## Pre-session sanity check (run once per work session, not per task)
+
+Before dispatching any implementer work, confirm the model's real context
+is what you expect — OpenCode does not reliably pass num_ctx/num_predict
+through to Ollama's /v1 endpoint (see MODEL_NOTES.md). Baked Modelfile
+variants (qwen4-64k, qwen36-64k) fix this permanently, but verify once:
+
+  ollama ps
+
+If a model shows CONTEXT lower than expected, stop and investigate before
+proceeding — do not assume the configured value is actually in effect.

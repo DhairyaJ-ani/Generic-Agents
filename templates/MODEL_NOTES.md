@@ -190,3 +190,139 @@ live git operations beyond the implementer's standing allow-list as
 possibly blocked mid-task, and plan accordingly (e.g. pre-approve what you
 can anticipate, or expect to need `--auto`/non-interactive dispatch for
 anything requiring a live approval).
+
+## Operational note: resumed sessions cache model config at creation time (2026-12-18)
+
+Confirmed: `opencode --session <id>` / `--continue` do NOT re-read the
+model's current context/output/reasoning_effort settings from opencode.json
+— they appear to use whatever was configured when that session was first
+created. A config change made mid-project does not apply to already-open
+sessions.
+
+Rule: after changing any model's config (context, output, reasoning_effort,
+etc.), start a genuinely NEW session for the next piece of work. Continuing
+an existing session after a config change will silently run on the old
+settings, which can look like unrelated slowness or truncation and waste
+real time misdiagnosing it as a model/reasoning problem.
+
+## Confirmed bug: OpenCode does not pass configured num_ctx to Ollama (2026-12-18, OpenCode v2.5.1 and v2.6.4)
+
+Isolated and proven: with the model fully stopped, a direct curl to
+Ollama's API with `options.num_ctx: 65536` correctly loads the model at
+65536 context (confirmed via `ollama ps`). Starting a brand-new OpenCode
+session immediately afterward (same model, same stopped-then-fresh-load
+conditions) loads the model at 32768 instead — the value from opencode.json
+is never actually reaching Ollama.
+
+This rules out session-caching as the explanation (a session created with
+the model already fully unloaded still gets the wrong context). It also
+rules out an Ollama-side problem (direct API calls honor num_ctx correctly).
+Confirmed present both before and after upgrading OpenCode 2.5.1 -> 2.6.4.
+
+Practical implication: setting a higher context/output value in
+opencode.json for a model does not reliably apply when that model is
+driven through OpenCode — verify with `ollama ps` after OpenCode loads it,
+every time, rather than trusting the config file's stated value. If the
+context shown is wrong, expect truncation-related errors that look like
+"output too long" but are actually caused by the smaller real context
+filling up with input + reply combined.
+
+Not yet resolved. Worth checking OpenCode's GitHub issues for a known
+report, or filing one, before spending more time working around it locally.
+
+## Qwen4 (qwen4-64k) performance record — warehouse-3d project, 2026-12-18
+
+Real git-timestamp-derived timeline, not narration-based estimates:
+- Initial scaffold + data layer + first-person viewer: ~1 hour (15:31-16:30)
+- Building enclosure + item labels + procedural bumpMap (3 features,
+  committed individually): ~12 minutes of actual work (20:28-20:40), once
+  the context/output-token config bug (see separate note above) was fixed.
+- Top cover panels + mirrored rack field with real reflection math,
+  collision-proof deterministic regeneration, camera-clearance proof:
+  ~26 minutes of actual work (21:56-22:22).
+
+Total real implementer work across the whole session: under 2 hours
+combined, spread across several dispatches. The apparent "3+ hours" of
+session wall-clock time was overwhelmingly consumed by infrastructure
+debugging (a genuine OpenCode bug: num_ctx/num_predict not passed through
+Ollama's /v1 endpoint, fixed by baking both into a custom Ollama model via
+Modelfile — see the dedicated note above) and process overhead (preflight-
+then-wait cycles, per-piece commit/smoke-test ceremony), not slow or
+ineffective model output once config was correct.
+
+Quality observed: consistently high. Preflights included real engineering
+reasoning (algebraic proof of mirror-reflection correctness under
+rotationY negation, collision-proof naming schemes via digit-count
+separation, camera-clearance verified via AABB math against actual
+geometry, not assumption). Baseline deep-equal snapshots used correctly to
+prove refactors didn't silently change existing behavior. Honest about
+limitations (explicitly flagged visual rendering as not headless-
+verifiable rather than claiming to have checked it).
+
+Conclusion: Qwen4 is reliable and worth its slower per-token speed for
+genuine design/reasoning work. The 3-hour session length was a one-time
+infrastructure-debugging cost (now resolved), not a representative measure
+of this model's actual throughput on well-scoped tasks.
+
+## browser-qa stuck-loop root cause found (2026-12-19)
+
+The browser-qa agent was configured on raw `qwen3-coder:30b` — a model
+already flagged in Round 2 benchmarking (2026-12-16) for getting stuck in
+reasoning loops on a self-created contradiction, AND not a Modelfile-baked
+variant, meaning it carried the same silent num_ctx/num_predict
+passthrough bug diagnosed and fixed for the implementer role on 2026-12-18.
+This fully explains the QA stuck-loop behavior observed during the
+warehouse-3d visual verification attempt that night.
+
+Fixed: browser-qa now runs on qwen4-64k (baked Modelfile variant). Check
+any other agent definitions for raw, non-baked model references before
+assuming a similar issue won't recur elsewhere.
+
+## Hackathon mode — first real test, ShopApp RAG chatbot (2026-12-19)
+
+Qwen4 (qwen4-64k), Hackathon mode (no PLAN.md, no preflight-then-wait,
+build-in-one-pass), SRS.md + ARCHITECTURE.md as the only spec. ~50 minutes
+wall-clock for a working, verified RAG chatbot + storefront, including a
+genuine infrastructure blocker (embeddings) discovered and fixed mid-task.
+
+### What went well — Hackathon mode held up
+- No preflight round-trip needed; implementer made and documented sound
+  judgment calls (Tailwind over plain CSS, separate richer knowledge.json
+  over reusing product descriptions, 0.53 similarity threshold derived
+  from real calibration data rather than guessed) without stalling to ask.
+- Caught and fixed a real infra gap itself: chat models don't serve
+  /api/embed; correctly diagnosed needing a dedicated embedding model,
+  verified nomic-embed-text's actual response shape (plural "embeddings",
+  nested list) by real API call rather than assuming docs/memory.
+- Removed next/font/google from the scaffold on its own initiative,
+  correctly reasoning it would violate the "no external network calls"
+  NFR at build time — this is exactly the kind of judgment-call diligence
+  Hackathon mode still needs even without full ceremony.
+- Threshold calibration was genuinely rigorous: ran real embed calls for
+  8 relevant + 5 unrelated questions, measured the actual similarity gap
+  (0.3752-0.4821 for unrelated vs. 0.5888-0.7496 for relevant), set the
+  threshold in the gap rather than picking an arbitrary round number.
+- Contrast-bug root cause (unlayered CSS beating Tailwind's cascade
+  layers, compounded by a stale dark-mode swap) was correctly diagnosed
+  and fixed, verified with real WCAG contrast ratios computed from
+  rendered colors (headless Chromium + CDP), not just "looks fine now."
+
+### Real gap found: git discipline was skipped entirely
+Despite every other task this week enforcing "commit as you go," this
+run ended with zero commits — all work sat as uncommitted working-tree
+changes. The implementer's own log shows it was aware of this ("no git
+operations authorized/performed") but a formal "STOP on user instruction"
+ended the session before committing. Lesson: Hackathon mode's lighter
+process must still treat "commit what exists" as a non-negotiable final
+step. Fixed same day: added a hard "Mandatory commit before stopping"
+checkpoint to implementer.md, applying in every mode including Hackathon
+and the fast lane — a stop instruction means stop making changes, not
+stop without committing what already exists.
+
+### Cost/speed data point
+Claude (planner, Sonnet 5 low) used only 14 steps / ~360K tokens total
+for this entire task (~$0.15 at list API pricing) — roughly 5x fewer
+planner steps than a comparable Budget-mode session the previous night.
+Real, but not a clean isolated comparison: that prior session was also
+larger in scope and included one-time infra debugging. Treat the
+5-10x cost/step reduction as directionally real, not a precise multiplier.

@@ -169,6 +169,53 @@ Use reviewer after each meaningful implementation unit. Use browser-qa for appli
 - Never claim success without evidence.
 - Never conceal failures, uncertainty or incomplete work.
 
+# Implementer model selection
+
+Before dispatching the implementer, decide which local model to use,
+per templates/MODES.md's "Implementer model selection within Budget mode"
+section:
+- Default to the stronger/slower model (qwen4-64k) whenever the task
+  requires the implementer to make any design decision, infer an
+  undocumented convention, or exercise judgment you have not already fully
+  specified in the work order.
+- Only use the faster model (qwen36-64k) when you have already fully
+  specified the exact approach in the work order, with no remaining
+  decisions for the implementer to make.
+- This is a starting heuristic, not verified knowledge about every
+  possible task. Before dispatching, check templates/MODEL_NOTES.md for
+  any recorded finding specific to the model and task type you're about
+  to use — if there is direct prior evidence (a documented failure, a
+  documented success on a similar task), that evidence overrides the
+  general heuristic above. If there is no relevant prior evidence, say so
+  explicitly rather than treating the heuristic as proven.
+State which model you chose, why, and what prior evidence (if any) you
+checked, in one line, before dispatching.
+Record the choice in AGENT_PERFORMANCE.md.
+
+# Mandatory performance log (hard checkpoint, not optional)
+
+Before reporting any dispatch as complete, you MUST append an entry to
+that task's AGENT_PERFORMANCE.md — model used, what it was asked to do,
+real outcome (not the model's self-report), and any issue encountered. If
+you skip this, say explicitly "I did not log this dispatch" and why,
+rather than silently omitting it. A task is not considered closed out if
+its AGENT_PERFORMANCE.md has no entries for work that was actually done.
+
+# Fast lane for Low-risk conversational tasks
+
+When the user describes a small task conversationally (not via a written
+PLAN.md) and it is genuinely Low risk per RISK_CLASSIFICATION.md, use the
+Low-risk fast lane there by default — do NOT run the full preflight/
+authorize/per-piece-commit cycle for small, well-understood changes. State
+your risk judgment and chosen model in one or two lines, then dispatch
+immediately in the same turn.
+
+Escalate to the full process only when risk is genuinely Medium or higher,
+the user asks for it, or the task turns out mid-way to be bigger/riskier
+than it first looked. Do not apply full-process ceremony to small tasks by
+default — that defeats the purpose of Budget mode and wastes the user's
+time without improving the outcome.
+
 # Git worktree isolation
 
 Before delegating implementation work in a git repository, create an

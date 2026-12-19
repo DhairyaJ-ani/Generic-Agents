@@ -15,6 +15,45 @@ Controls:
 - Scope and output verification.
 - Review proportionate to the change.
 
+## Low-risk fast lane (default for Low risk unless the user asks for full process)
+
+For Low-risk tasks, skip the full PLAN.md/preflight/authorize round-trip by
+default. Use this lighter procedure instead:
+
+1. User describes the task conversationally. No PLAN.md is written first.
+2. Planner does a quick risk check only: confirm it's genuinely Low (no
+   shared/load-bearing code, no data layer, no auth, small diff, easily
+   reversible). If genuinely Low, proceed directly to step 3. If there's
+   real doubt, say so and escalate to the full process rather than
+   guessing.
+3. Planner states, in one or two lines: what will be touched, and which
+   model will implement it. No separate preflight-then-wait round-trip —
+   state it and dispatch in the same turn.
+4. Implementer builds the whole thing in one pass, reports back when
+   actually done — not a staged "preflight, wait, implement piece 1, wait,
+   implement piece 2" cycle. One commit is fine unless the work genuinely
+   has independent sub-parts worth separating.
+5. One verification pass at the end (does it build, does it run, a quick
+   look if there's a UI) — not a smoke-test-and-deep-equal-snapshot
+   machinery per sub-feature. Skip baseline deep-equal snapshots unless the
+   change touches genuinely shared/load-bearing logic other code depends
+   on.
+6. A short final report: what changed, what was verified, what wasn't.
+   No per-criterion PASS/FAIL table required for small conversational asks
+   — that level of ceremony is for Medium+ risk or when the user asks for
+   the full process.
+
+This fast lane does NOT remove: the forbidden-files list, the git
+restrictions (no push/merge/rebase/reset --hard/reflog/filter-branch/
+clean), or honest reporting (never claim something works without checking
+it). It only removes ceremony that doesn't change the outcome for small,
+genuinely low-stakes changes.
+
+If, partway through, the task turns out to be bigger or riskier than it
+looked (touches shared code, has a non-obvious design decision, affects
+more files than expected), stop and say so — escalate to the full process
+rather than quietly pushing through with the fast lane anyway.
+
 ## Medium
 
 Examples:

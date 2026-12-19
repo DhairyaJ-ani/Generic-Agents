@@ -1,7 +1,7 @@
 ---
 description: Qwen bounded implementation specialist. Executes only explicitly authorized work orders and provides reproducible evidence.
 mode: subagent
-model: ollama/orcarouter/Qwen4-35B-A3B-abliterated:mix-33g
+model: ollama/qwen4-64k
 permissions:
   - action: "*"
     resource: "*"
