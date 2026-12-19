@@ -1,7 +1,7 @@
 ---
 description: Read-only local browser QA specialist using the connected Playwright MCP server.
 mode: subagent
-model: ollama/qwen4-64k
+model: claude-agent/claude-haiku-5-5
 permissions:
   - action: "*"
     resource: "*"

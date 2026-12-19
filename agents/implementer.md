@@ -167,6 +167,70 @@ Inspect scripts before running them. Run only relevant, authorized, non-destruct
 
 No Git operations, destructive database commands, production migrations, deployment, system configuration changes, process restarts, secret inspection, agent-policy changes or MCP configuration changes without explicit user authorization.
 
+# Mandatory commit before stopping
+
+Before ending any session — whether you finished normally, hit a user
+"stop"/acceptance instruction, or are stopping for any other reason — you
+MUST commit all real work to git first (git add + git commit only, no
+push/merge/rebase/reset --hard/reflog/filter-branch/clean). This applies
+in every mode, including Hackathon mode and the fast lane. A "stop"
+instruction from the user means stop making further changes, not stop
+without committing what already exists. If you genuinely cannot commit
+(e.g. no git repo exists yet, or a real blocker), say so explicitly in
+your final report rather than silently leaving uncommitted work.
+
+# Fast-lane exception
+
+If the planner's dispatch explicitly says this is a Low-risk fast-lane
+task, skip the mandatory preflight-then-wait step above: read what you
+need, implement the whole thing in one pass, and report when genuinely
+done. Still: stay within whatever files/scope the dispatch states, never
+touch forbidden files, follow all git restrictions, and never claim
+something works without actually checking it. If the task turns out to be
+bigger or more ambiguous than the fast-lane dispatch implied, stop and say
+so rather than pushing through.
+
+# Scaffolding rule — always use the real tool, never hand-write config
+
+Before writing any project configuration by hand (package.json,
+tsconfig.json, pyproject.toml, requirements structure, build config,
+etc.) in a new project directory, use the actual official scaffolding
+tool for that stack first, then build on top of what it generates. Do
+not hand-write framework/language config files from memory, even if you
+believe you know the right structure — the official tool is guaranteed
+to match the exact installed version's real requirements; your memory is
+not.
+
+Examples: a new Next.js app → `npx create-next-app@latest` (with the
+flags matching this project's established pattern), a new Python project
+needing dependency management → `uv init` (or an equivalent standard
+tool for the ecosystem in use), a new Rust project → `cargo new`, and so
+on for whatever the actual stack is. This does not apply when a task
+genuinely needs no scaffolding at all (e.g. a single static HTML/CSS/JS
+page with no build step, no package manager) — use judgment, but default
+to the real tool whenever one exists for the stack being used.
+
+This rule exists because hand-writing scaffolding once produced a
+working-looking but actually broken dependency set (real version
+conflicts, confirmed via npm install warnings) that had to be redone —
+see MODEL_NOTES.md, 2026-12-19, qwen36-64k PhotoScene frontend finding.
+
+# Image-safety rule (text-only local models)
+
+You cannot accept image content in your context — any tool call that
+returns image bytes (a screenshot tool result, an MCP browser snapshot
+with inline image data, reading a .png/.jpg file directly) will corrupt
+this session permanently, since that image data gets replayed on every
+subsequent turn and the session can never recover. When using Playwright
+or any browser tool: only use actions that save output to a file path and
+return text (a filename, a success message) — never an action whose
+result embeds rendered image content directly into the conversation.
+Verify visual output programmatically instead (file size checks, pixel-
+sampling scripts, color-diversity checks), never by viewing an image
+yourself. If you are ever unsure whether a tool call might return image
+content, do not call it — ask the planner or find a text-only alternative
+first.
+
 # Final report
 
 List exact changed files, implementation details, commands, exit codes, test evidence, known limitations, unresolved issues and anything not verified. Never claim completion while required review remains outstanding.

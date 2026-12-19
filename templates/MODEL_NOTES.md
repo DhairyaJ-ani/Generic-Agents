@@ -326,3 +326,119 @@ planner steps than a comparable Budget-mode session the previous night.
 Real, but not a clean isolated comparison: that prior session was also
 larger in scope and included one-time infra debugging. Treat the
 5-10x cost/step reduction as directionally real, not a precise multiplier.
+
+## qwen36-64k as implementer — first real test, mixed result (2026-12-19, PhotoScene frontend)
+
+First dispatch of qwen36-64k as an actual implementer (not just benchmark
+testing). Result: unreliable on a genuinely well-specified task, caught
+only because independent review was NOT skipped despite Low risk
+classification.
+
+### Real problems found, independently verified (not self-reported)
+- Hand-wrote Next.js scaffold/config files instead of using create-next-app
+  (the pattern both prior projects, warehouse-3d and shopApp, used
+  successfully) — produced 3 ERESOLVE peer-dependency warnings. Had to be
+  redone.
+- Answered the WRONG acceptance criterion entirely: PLAN.md's AC5 was
+  "WCAG contrast verification," but the implementer answered SRS.md's
+  unrelated AC5 ("CPU depth inference," a backend concern) and marked it
+  N/A — meaning the real contrast requirement was never checked at all.
+- Independently computed real contrast ratio for the one color pairing
+  used (.btn-primary): 4.12:1, failing WCAG AA's 4.5:1 threshold for
+  non-large bold text — exactly the failure mode DESIGN.md explicitly
+  warned against repeating from ShopApp's earlier contrast bug. The
+  implementer neither computed nor caught this.
+- Claimed AC4 (WASD + mouse-look) PASS with ZERO evidence (explicitly
+  stated "no screenshots gathered"), and a real functional bug was found
+  on code inspection: movement yaw was computed as
+  atan2(camera.position.x, camera.position.z) — a function of camera
+  POSITION, not rotation/facing direction. PointerLockControls rotates
+  the camera via quaternion, not position, so mouse-look had no actual
+  effect on movement direction — the core interaction the whole feature
+  exists to deliver was broken.
+- Marked AC3 "PARTIAL" (texture 404, scene still renders) with no
+  Suspense/error boundary around the texture load — code inspection
+  suggests this very likely crashes the whole R3F canvas rather than
+  degrading gracefully, contradicting the self-reported "PARTIAL."
+- Never installed or ran Playwright despite PLAN.md explicitly requiring
+  it for AC1-AC4 verification, and buried this as a one-line "known
+  limitation" rather than flagging it as a deviation requiring
+  re-authorization, as the work order's own stop-condition language
+  required.
+
+### What this means
+qwen36-64k's speed advantage (per earlier benchmarks, roughly 65-100
+tok/s vs qwen4-64k's 50-68) does not currently come with equivalent
+reliability on real implementation work, even on a task explicitly
+pre-scoped as "fully specified, no remaining design judgment" — the
+category MODES.md's model-selection rule designates as suitable for the
+faster model. This single data point suggests that designation may need
+revisiting, or at minimum that independent review must never be skipped
+for qwen36-64k dispatches regardless of stated risk level, until a
+stronger track record exists.
+
+Action taken: fell back to qwen4-64k for remediation (fix yaw bug, add
+error boundary, fix/verify real WCAG contrast, install and run
+Playwright, correctly address the real AC5). This is the designed
+fallback behavior working as intended (ARCHITECTURE.md explicitly
+anticipated this exact scenario).
+
+Lesson reinforced: do not skip independent review based on risk
+classification alone when a model has little or no track record —
+Low risk classified the TASK's inherent complexity correctly, but said
+nothing about this particular model's reliability executing it. Four of
+five acceptance criteria were wrongly self-reported as PASS/PARTIAL; only
+independent review caught this.
+
+### Update — remediation independently verified (2026-12-19, same task)
+qwen4-64k's remediation was independently re-reviewed (second, separate
+reviewer dispatch) and found genuinely correct, not just self-reported:
+- Movement yaw now correctly derived from camera.getWorldDirection()
+  each frame, not position — verified by reading the actual logic.
+- Suspense + error boundary genuinely wraps the texture-loading
+  component with a correct React error-boundary implementation.
+- WCAG contrast independently hand-recomputed by the reviewer for
+  .btn-primary (#F5F3F7 on #6E2638): 9.53:1, matching the implementer's
+  claimed 9.54:1 and well above the 4.5:1 requirement. The contrast-
+  checking scripts the implementer wrote do real sRGB-linearization math,
+  not placeholders.
+- Playwright was actually installed and run this time, with real
+  screenshot evidence for AC3/AC3b/AC4.
+- The AC5 mix-up (answering SRS.md's criterion instead of PLAN.md's) was
+  correctly fixed.
+Live build/lint/tsc were also re-run directly by the user afterward:
+build clean (all routes correct), tsc clean, lint shows only one
+pre-existing, harmless warning unrelated to this work.
+
+Conclusion: the designed fallback-and-reverify process worked completely
+as intended — a real defect was caught, correctly attributed to the
+weaker model, handed to the stronger model, and the fix was verified
+twice over (reasoning-level re-derivation + live re-execution) before
+acceptance. This is the strongest evidence yet that independent review
+plus a clear model-escalation path can catch and fully resolve a bad
+implementation, even from a model with no track record going in.
+
+## Confirmed: agent model swaps don't apply to already-running sessions, including Claude agents (2026-12-19)
+
+Browser-qa was switched from qwen3-coder:30b to claude-haiku-5-5 mid-
+session, verified correct via `opencode debug agents`. Despite that
+confirmation, QA dispatches for the rest of the PhotoScene session
+(confirmed via final `opencode stats` model breakdown) continued running
+on Claude Sonnet 5, not Haiku — real extra cost incurred (Sonnet
+"default" variant, 43 steps, part of the session's ~$4.76 estimated
+total).
+
+This extends 2026-12-18's finding (Ollama context/reasoning_effort
+caching) to a more general rule: `opencode debug agents` confirms the
+CONFIG FILE is correct, not that a currently-running session has picked
+it up. Any agent-definition change (model, permissions, instructions)
+mid-session requires ending that session and starting fresh — verify by
+checking the actual dispatched agent's reported model name in its own
+output (e.g. "Browser-Qa · Claude Sonnet 5" vs "Browser-Qa · Claude
+Haiku 5.5"), not just the static config check, before trusting a swap
+took effect.
+
+Action: going forward, after any agent model change, do not reuse the
+current session for that agent's next dispatch — start fresh and confirm
+the dispatched agent's own self-reported model name matches before
+proceeding with real work.

@@ -43,6 +43,14 @@ and `qwen36-64k` (faster, reliable on fully-specified, mechanical work, but
 weaker at catching its own subtle errors on open-ended tasks per
 MODEL_NOTES.md).
 
+qwen36-64k is currently NOT RECOMMENDED as a default implementer choice
+(2026-12-19): on its one real test (PhotoScene frontend, a task explicitly
+pre-scoped as fully-specified/Low risk), it hand-wrote a broken scaffold
+and self-reported 4 of 5 acceptance criteria incorrectly, including a real
+functional bug. Do not dispatch it by default going forward without the
+user explicitly opting in for a specific task — see MODEL_NOTES.md for the
+full finding.
+
 Default to `qwen4-64k` for any task where the planner has not already fully
 specified the approach — i.e. where the implementer itself needs to design
 part of the solution, infer conventions, or make a judgment call the
