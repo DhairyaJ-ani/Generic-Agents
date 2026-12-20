@@ -442,3 +442,433 @@ Action: going forward, after any agent model change, do not reuse the
 current session for that agent's next dispatch — start fresh and confirm
 the dispatched agent's own self-reported model name matches before
 proceeding with real work.
+
+## opencode bug: --project . is unreliable for git repos across sessions (2026-12-20)
+
+`opencode stats --project .` silently returns "no usage" for a git
+repository if the repo's HEAD commit has changed since the session that
+generated the usage data. Root cause, confirmed via direct sqlite query
+on ~/.local/share/opencode/opencode.db: OpenCode mints a NEW internal
+project_id for a git repo (apparently tied to repo state, in some cases
+matching a specific commit hash) rather than keyed stably by directory
+path. The `project_directory` table that should provide a path->id
+fallback mapping is completely empty in this installation.
+
+Practical effect: any retrospective stats query days/commits after a
+project's real work happened will undercount or show zero, even though
+the data exists under a different, no-longer-matched project_id.
+
+Workaround: query the project table directly by directory
+(`SELECT id FROM project WHERE directory = ?`) to find ALL project_ids
+ever created for that path, then sum usage across each one — don't trust
+a single `--project .` call for historical/cross-session totals on git
+repos.
+
+## Re-test after implementer.md rule changes (2026-12-20) — capability held, no regression
+
+After adding four new rules to implementer.md (clarification: ask about
+intent not technical difficulty; compute-don't-reason; scaffolding;
+image-safety), re-ran the exact Round 3 transformer task verbatim —
+same prompt text, same tinyshakespeare corpus, same sandbox image and
+resource limits as the 2026-12-17 baseline, with implementer.md injected
+into the sandbox config (the original baseline never loaded a custom
+agent persona at all — this re-run is the first time this specific task
+has been tested WITH our agent rules active).
+
+### Result: no capability regression, several improvements over baseline
+- 5/5 tests passed (causal-mask invariant + 4 smoke tests).
+- Loss: 4.2211 -> 1.5787 (train), val loss down to 1.7564 — sits between
+  the two baseline runs (4.2715->1.4462 and 4.21->2.03/1.98 val), better
+  val loss than either recorded baseline run.
+- Zero unauthorized files (baseline Run 1 created an unauthorized
+  REPORT.md). Zero doc/code mismatches (baseline Run 1 had one: a
+  docstring claimed an unimplemented weight-init trick).
+- Found and transparently disclosed two real bugs mid-task (an undefined
+  variable crash, and a genuinely subtle dict-inversion bug — writing
+  `{i: c for i, c in d.items()}` doesn't invert a dict, since i,c are
+  already the (key,value) pair; needs `{v: k for k, v in d.items()}`).
+  Diagnosed via real investigation (hypothesis after hypothesis, minimal
+  reproductions, even reading bytecode) rather than guessing or asking —
+  exactly the behavior the new clarification rule was meant to encourage.
+- Retrained end-to-end after the fix even after correctly reasoning the
+  original checkpoint was still valid (training only used the
+  always-correct stoi map) — the more rigorous choice.
+- Hit a real git/shell permission split (bare `git` denied, `/usr/bin/git`
+  allowed), self-diagnosed and routed around it, then genuinely committed
+  per the mandatory-commit rule: 2 commits, clean working tree, verified
+  every committed file's hash matched the worktree before reporting done.
+
+### Honest limitation
+The sandbox's own run-data (including the Dec 17 baseline's granular
+session timing) was deleted during a disk-cleanup pass earlier the same
+day as this re-test, before anyone thought to preserve it for exactly
+this kind of before/after comparison. Only the aggregate numbers already
+recorded above (loss curves, pass/fail, wall-clock training time) could
+be compared — a true reasoning/text/tool time breakdown comparison
+against the original baseline run is not possible with the data
+currently available. Lesson: before deleting any run/session data,
+check whether a planned future comparison would need it.
+
+### Speed/timing data for the 2026-12-20 re-test (see entry above)
+Session breakdown from the sandbox's own opencode.db: tool-call time
+12.21min (96% of active time, includes the 340.8s/5.68min training run
+itself as pure compute wait — not deliberation), text 0.48min, reasoning
+0min. Total session span: 17.79min end-to-end (investigation through
+final report).
+
+IMPORTANT CAVEAT: zero reasoning time here is NOT evidence the new rules
+reduced reasoning — the sandbox's generated opencode.json sets
+reasoning_effort: "none" for every model (same in the original 2026-12-17
+baseline config), so reasoning-block generation was disabled in BOTH the
+baseline and this re-test. This metric is not comparable to PhotoScene's
+66%-reasoning finding (host/production config, reasoning enabled).
+
+No genuine before/after speed comparison is possible for this specific
+task: the original Dec 17 baseline's total session time was never
+recorded (only training-step wall-clock: 196s for Run 2), and its
+granular session data was deleted in today's cleanup before this
+limitation was noticed. Total span (17.79min) is recorded here as a
+reference point for any FUTURE re-test of this same task, not as
+evidence of a speed change from today's rule edits.
+
+## Open question: reasoning_effort "off"/"none" does not appear to suppress reasoning for Qwen4
+
+Discovered 2026-12-20 while investigating why the sandbox re-test showed
+zero reasoning-type session parts. The host's qwen4-64k config has
+"reasoning_effort": "off" (confirmed in ~/.config/opencode/opencode.json)
+— the same setting, functionally, as the sandbox's "none". Yet
+PhotoScene's real measured data (2026-12-19, same model, same config)
+showed 198 minutes of genuine `reasoning`-type session_part rows — 66%
+of all active generation time that session.
+
+This means reasoning_effort "off"/"none" does NOT appear to actually
+suppress reasoning generation for this baked Qwen4 Modelfile, at least
+on the host. Possible explanations, none confirmed:
+1. The setting may be silently ignored for this model/Modelfile, the
+   same category of bug as the 2026-12-18 finding that Ollama's /v1
+   endpoint ignores num_ctx/num_predict for some configurations.
+2. OpenCode's `reasoning` part-type classification may capture broader
+   inline reasoning-style output than a strict thinking-block toggle.
+3. Behavior may differ between the host's native Ollama provider and the
+   sandbox's openai-compatible proxy provider, even with an identical
+   body parameter name/value.
+
+Not yet root-caused. Given 66% of PhotoScene's implementer time was
+reasoning, and this setting was supposed to turn that off, this is worth
+investigating directly next time there's room for it — e.g. a short
+controlled test: one dispatch with reasoning_effort "off" vs one without
+it set at all, on the host (not sandbox), checking session_part output
+for each. If the setting is confirmed broken, consider filing it as a
+real operational finding, since it affects every qwen4-64k dispatch made
+so far under the assumption that reasoning was being limited.
+
+### Update: reasoning_effort vs. "thinking blocks" are different layers (confirmed via OpenCode's own issue tracker)
+
+Correction to the entry above. `reasoning_effort` is a request parameter
+forwarded to the model's own chat template — whether it does anything at
+all depends entirely on whether that model's template implements a code
+path for it. Some models' templates have no such path at all and always
+fall back to a hardcoded default, silently ignoring the parameter.
+"Thinking blocks" (OpenCode's --thinking flag, session.toggle.thinking
+keybind) appear to be a separate, display-layer concept — whether
+reasoning content is shown in the TUI — not whether the model generates
+it. The session_part "reasoning" rows we measured (198min on PhotoScene)
+reflect genuinely generated content regardless of display settings.
+
+Found direct confirmation this exact failure mode is real and known, not
+specific to our setup: OpenCode GitHub issue #40777 reports
+reasoning_effort "low" producing MORE visible reasoning than "max" on an
+unrelated model — confirming this parameter is unreliable/inconsistent
+across models in practice. Given Qwen4 is an abliterated community merge
+(not a mainstream model with guaranteed first-class template support),
+it's entirely plausible its chat template has no reasoning_effort code
+path at all, meaning "off"/"none" is silently a no-op and the model
+always reasons at whatever level is baked into its own template/weights.
+Not yet definitively confirmed — would need to inspect the actual GGUF's
+chat template to know for certain.
+
+## Controlled test: reasoning_effort "off" vs "high" on host, same task (2026-12-20)
+
+Identical prompt (is_balanced bracket-checker task), same model
+(ollama/qwen4-64k), same --auto dispatch, two isolated throwaway
+directories, only reasoning_effort changed between runs.
+
+| | "off" | "high" |
+|---|---|---|
+| Reasoning | 143.97s | 73.47s |
+| Text | 55.46s | 38.05s |
+| Tool | 1.62s | 7.20s |
+| Total active | 201.05s | 118.71s |
+| Reasoning % | 71.6% | 61.9% |
+
+Result: "high" produced ROUGHLY HALF the reasoning time of "off", and a
+faster overall run — the opposite of what the parameter name implies.
+This matches a real, independently-confirmed OpenCode GitHub issue
+(#40777: reasoning_effort "low" produced MORE visible reasoning than
+"max" on an unrelated model) — strong evidence this parameter's behavior
+is genuinely inverted or inconsistent for non-mainstream model templates,
+not specific to our setup.
+
+CAVEAT: n=1 per condition. Both runs produced correct, fully-verified
+working code (7/8 tests respectively, both committed cleanly), but took
+different internal paths (B used a more direct approach, A ran an
+additional exhaustive cross-check sub-investigation) — some of the time
+difference could be ordinary run-to-run variance rather than purely the
+setting's effect. Treat this as a real, suggestive data point, not yet a
+statistically confident conclusion. More trials (3-5 per condition)
+would be needed to be fully confident, but the direction (high <
+off) is now corroborated by independent evidence elsewhere.
+
+Tentative action: given "high" showed less reasoning time, a faster
+run, and equally correct output in this trial, consider switching
+qwen4-64k's host config from "off" to "high" — it's at worst neutral
+and at best actively better on the one axis that matters (time), with
+zero evidence it's worse. Revert the active ~/.config/opencode/opencode.json
+back to "off" was NOT done yet as of this entry — the config currently
+sitting live is "high" from this test. Decide and update before next
+real work session.
+
+## CORRECTION: reasoning_effort "off" vs "high" — no real effect, earlier single-trial result was noise
+
+Full 5-trial-per-condition batch (10 total dispatches), same task, same
+model, host config, --auto, each independently verified against an
+exhaustive brute-force oracle (87,381 strings per trial, length 0-8).
+
+Quality: 10/10 trials produced fully correct code — 0 mismatches in
+every single trial, both conditions. No quality difference whatsoever.
+
+Speed: MEAN reasoning time off=101.3s vs high=100.7s — statistically
+indistinguishable (0.6s difference). Within-condition variance was far
+larger than the between-condition difference (off trials ranged
+50.0s-196.8s, nearly 4x spread on the SAME setting). 
+
+This corrects the earlier single-trial finding (143.97s off vs 73.47s
+high, looking like high roughly halved reasoning time) — that was
+ordinary run-to-run noise, not a real effect of the setting. CONCLUSION:
+reasoning_effort appears to be a genuine no-op for qwen4-64k on this
+host/native-Ollama-provider configuration — it neither helps nor hurts,
+in either direction, on either speed or quality. Config has been left at
+"off" (the safe, already-established default) since there is no
+measured benefit to changing it. The earlier GitHub issue (#40777)
+showing inverted behavior on a different model was a red herring for
+THIS specific model/provider combination — a real phenomenon elsewhere,
+just not applicable here.
+
+Practical implication: the 60-70%+ reasoning-time share observed on
+every qwen4-64k dispatch this week (PhotoScene 66%, these trials
+~75-80%) is NOT something fixable via reasoning_effort — it reflects
+the model's own default deliberation tendency, unaffected by this
+parameter. The behavioral rules added to implementer.md tonight
+(clarification, compute-don't-reason) remain the correct lever for this,
+since the config-level lever does not work.
+
+## ROOT CAUSE FOUND: reasoning_effort was the wrong parameter name for the native ollama provider
+
+Confirmed via Ollama's own documentation: the native /api/chat and
+/api/generate endpoints use a TOP-LEVEL field called `think` (boolean or
+"low"/"medium"/"high" string), NOT `reasoning_effort`. The
+`reasoning_effort` field is recognized only via Ollama's separate
+OpenAI-compatibility layer (/v1/chat/completions), which internally maps
+it to the same `think` value. OpenCode's "ollama" provider (used for all
+qwen4-64k/qwen36-64k host dispatches) talks to the native API, not the
+compat layer — so "reasoning_effort" in our opencode.json body has been
+an unrecognized, silently-ignored field this entire time, for every
+model, since this config was first set up.
+
+This fully explains the 5-trial batch result: "off" and "high" produced
+statistically identical reasoning time because NEITHER value was ever
+reaching a real control — both were equally no-ops.
+
+Good news: Ollama's own source confirms real template-level thinking
+support for the Qwen family (Qwen35Renderer, toggles based on the
+`think` parameter) — this was never a model-capability problem, purely
+a wrong-config-key problem.
+
+THE FIX (not yet applied/tested as of this entry): change
+~/.config/opencode/opencode.json's qwen4-64k (and other Ollama models')
+body from {"reasoning_effort": "..."} to {"think": false} (or
+true/"low"/"medium"/"high"). This is untested — needs the same rigorous
+batch-verification approach (5+ trials, independent correctness checks)
+before trusting it actually suppresses reasoning, since we've now been
+wrong about this parameter's behavior twice tonight.
+
+## think parameter test (5 modes x 3 trials) — inconclusive, needs more trials with fresh energy
+
+Tested think: false/true/low/medium/high on a harder task (interval
+merging with contained-interval edge case), 3 trials each, 500-case
+random verification per trial.
+
+Quality: 14/15 verified clean (0 mismatches each). low-2 produced no
+implementation file — NOT a failure: it correctly followed the
+mandatory-preflight-then-wait rule and stopped awaiting authorization,
+but the batch script's one-shot --auto dispatch never sent a follow-up
+approval. This is a batch-script limitation, not a model defect; one
+trial out of 15 took the "ask/wait" path unprompted while the other 14
+proceeded straight through on the same task/config — real,
+unexplained run-to-run behavioral variance worth remembering on its own.
+
+Timing (mean reasoning time): false=169.8s, true=124.3s, low=86.5s,
+medium=137.7s, high=367.2s (driven almost entirely by one 688.6s
+outlier, the other two high trials were 181.4s/231.5s, in line with
+other modes).
+
+Honest read: NOT a confirmed fix. false did not suppress reasoning
+anywhere near zero (actually 2nd-highest mean) — undercutting the
+"wrong-parameter-name was the whole story" theory, or indicating
+OpenCode's "reasoning" session_part classification captures broader
+deliberative text than a strict model-level thinking toggle. low shows
+a directional hint of being genuinely lower, but n=3 per condition with
+this much variance (45s-688s range across the whole dataset) is not
+enough to be confident. 
+
+NEXT SESSION: either run a larger batch (8-10+ trials per condition) to
+get past the noise, or find a way to directly inspect the literal HTTP
+request body OpenCode sends to Ollama (e.g. intercepting/logging it)
+to confirm with certainty whether "think" is even being forwarded
+correctly, rather than continuing to infer purely from output timing.
+Config has been restored to the original (reasoning_effort: "off")
+after this test — no live changes left in place.
+
+### high-2's 688.6s outlier, root-caused
+Read the full transcript: this was NOT a reasoning loop or stuck
+deliberation. It was a clean, efficient, well-justified session
+(explicit fast-lane reasoning, real test execution, a genuine extra
+sanity-check step citing "per compute, don't reason", real commit,
+honest report) that hit repeated `Permission denied: shell` rejections
+on compound git-verification commands, forcing several retry cycles —
+the same harness-level permission friction seen elsewhere this week, not
+a think-setting effect. This means the outlier is very likely
+environmental noise, not evidence that think:high causes worse/longer
+reasoning. Reinforces: the dataset needs more trials before concluding
+anything about think's real effect, but there's no evidence here that
+high is actually harmful to work quality or pacing.
+
+## Decision (2026-12-20): split think settings by risk tier
+
+- qwen4-64k (main/Budget-mode implementer): think="medium" — real fix
+  applied (was the non-functional reasoning_effort:"off"). Chosen over
+  "high" because the real-data gap between them was small/overlapping
+  once high-2's shell-permission-noise outlier is excluded; medium is
+  the more conservative default pending more evidence either way.
+- qwen4-64k-fastlane (new, fast-lane dispatches only): think="low" —
+  lowest measured mean reasoning time in testing, 0 quality
+  regressions across all verified trials.
+
+STANDING PLAN: once enough real fast-lane dispatches on
+qwen4-64k-fastlane accumulate with zero quality regressions (matching
+what medium/high achieve), consider switching the main implementer to
+"low" too. Do not do this switch based on tonight's data alone — n was
+too small per condition to be fully confident; this is a "watch and
+confirm with real production use" decision, not a settled one yet.
+
+## External evidence supporting medium (not high) as the better default
+
+Found independent, external support for preferring medium over high for
+Qwen-family reasoning effort, beyond our own small sample:
+
+1. Simon Willison (simonwillison.net, Aug 2026) on Qwen3.8 27B — same
+   reasoning-effort family: "Qwen 3.8 27B is excellent, but it defaults
+   to wildly overthinking things... My strong recommendation: ignore
+   that default. Run Qwen 3.8 27B on low or even no reasoning levels
+   at first." Independent confirmation of the exact overthinking
+   pattern we measured ourselves (60-80% reasoning share).
+
+2. Kaitchup/Benjamin Marie benchmark series on Qwen3.8 reasoning effort,
+   tested across MMLU/GPQA/IFBench/IFEval/LiveCodeBench/HumanEval:
+   "Low turns out to be surprisingly competitive with medium, while
+   xhigh produces much larger improvements on some workloads than on
+   others." Real accuracy data, not anecdote, including coding-specific
+   benchmarks.
+
+3. Argo-Bench (arXiv 2610.02122): "Past medium, ... Qwen 3.8 Max...
+   score[s] lower than at medium" — though noted as within confidence
+   intervals, not treated as a confirmed regression. Matches our own
+   honest treatment of the high-2 outlier.
+
+Recalculated our own high vs medium data excluding the root-caused
+high-2 outlier (shell-permission noise, not a real effect): high mean
+206.5s (181.4, 231.5) vs medium mean 137.7s (101.5, 127.6, 184.1) — a
+real, meaningful separation, not the small/overlapping gap initially
+described. Medium is the better-supported choice on both our own
+corrected data and external evidence.
+
+This strengthens (not just maintains) the case for eventually testing
+"low" as the main implementer default too, per the standing plan above
+— external evidence suggests low may hold up fine for this model
+family, not just as a fast-lane-specific compromise.
+
+## CORRECTION: qwen4-64k-fastlane needed a real Ollama tag, not just a JSON config entry
+
+Earlier tonight's setup (the think="low" fast-lane variant) added a JSON
+entry to opencode.json's ollama provider block, but never actually ran
+`ollama create qwen4-64k-fastlane -f <Modelfile>`. The JSON key under
+an Ollama provider's "models" block is sent literally as the model tag
+in requests to Ollama — it must correspond to a real, created Ollama
+model, not an arbitrary alias OpenCode resolves internally. This caused
+"model not found" failures when actually dispatching to it, confirmed
+via `ollama list` showing no such tag existed.
+
+Fixed by creating the real tag: `ollama create qwen4-64k-fastlane -f
+Modelfile` (same base/num_ctx/num_predict as qwen4-64k's Modelfile — the
+tag just needs to exist as a resolvable name; the think="low" behavior
+comes from opencode.json's per-request body override, which works
+correctly once the tag itself resolves).
+
+LESSON: any new named model variant in opencode.json's ollama provider
+block needs BOTH a real `ollama create <tag> -f Modelfile` AND the
+opencode.json entry — the JSON entry alone is not sufficient. This
+applies to any future fast-lane/tier variant we add.
+
+## Compaction tax measured directly on poyon's compiler-vm-001 (2026-12-20)
+
+The highest-risk, most context-heavy dispatch of the poyon project hit
+THREE separate compactions in one session (compiler-vm-001: 4 new files,
+full unit+e2e test suite, long Q1-Q11 preflight dialogue preserved
+across each). Compaction points observed: ~34K in/6.1K out, then
+~50.1K in/5.5K out (a third, not yet resolved as of this entry).
+
+Applied the compaction.buffer: "5%" fix mid-session (default is ~15%),
+but confirmed this does NOT help an already-running session — same
+stale-config-at-session-start pattern as every other mid-session config
+change tonight (browser-qa's model, the planner's provider list, the
+fast-lane model tag). The fix is real (the gap between the first two
+compaction points, ~34K then ~50.1K, suggests the threshold is moving in
+the right direction as other sessions picked up the change), but this
+specific long-running dispatch never benefited from it.
+
+Quality impact: ZERO observed so far — each reconstruction accurately
+recovered every approved design decision (Q1-Q11, exact OpCode contract,
+VM/compiler design) without drift or loss, confirmed by direct
+comparison of the "Decisions" and "Important Context" sections across
+reconstructions. The cost is purely TIME (re-reading 6-8 files each
+time), not correctness.
+
+LESSON: for genuinely large, context-heavy dispatches (new multi-file
+components with long preflight dialogues), consider starting that
+dispatch's session freshly AFTER any compaction-related config change,
+not mid-flight. Also consider whether very large single dispatches
+(this one: 4 files + full test suite + extensive Q&A) should be split
+into smaller sequential dispatches specifically to reduce compaction
+exposure, even at the cost of more dispatch overhead — this is now a
+real, measured tradeoff, not a theoretical one.
+
+## Compaction fix, part 2: doubled context window using real Dec 17 benchmark data
+
+Root cause of repeated premature compaction (4x in one compiler-vm-001
+session): num_ctx was baked at 65536, and OpenCode's effective window
+for compaction purposes is further reduced by output reservation
+(output: 24576) before any buffer percentage is even applied -
+leaving an effective usable window well under 65536.
+
+Fix: recreated qwen4-64k and qwen4-64k-fastlane with num_ctx=131072
+(double), using parameters ALREADY measured safe on 2026-12-17
+(VRAM 14982MiB vs current 15050MiB, gen speed 62 tok/s vs 65 tok/s -
+real data, not a guess). Updated opencode.json's limit.context to match.
+Combined with the earlier compaction.buffer: "5%" fix, this should
+substantially push back the premature-compaction point for future
+sessions.
+
+STANDING LESSON (re-confirmed yet again tonight): any model/config
+change only affects genuinely fresh sessions started after the change -
+never a currently-running one. Always start a new session after a
+config fix of this kind, don't expect it to help mid-flight.

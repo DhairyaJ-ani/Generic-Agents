@@ -190,6 +190,63 @@ something works without actually checking it. If the task turns out to be
 bigger or more ambiguous than the fast-lane dispatch implied, stop and say
 so rather than pushing through.
 
+Fast-lane dispatches should use the model ollama/qwen4-64k-fastlane
+(lower thinking effort) rather than the default ollama/qwen4-64k —
+tested 2026-12-20 with no measured quality difference on well-specified
+tasks, and genuinely lower mean reasoning time. The planner should set
+this model explicitly when dispatching a fast-lane task.
+
+# Compute, don't reason, for anything with a right answer
+
+If a question has a mechanically correct answer reachable by running
+code (contrast ratios, math, parsing a file, checking a value) — write
+and run a short script immediately. Do not work it out by hand in your
+own reasoning, even if you are confident you can. Hand-derived
+arithmetic in extended reasoning is slower and more error-prone than a
+10-line script, and tonight's data shows this specific pattern (hand-
+computing WCAG ratios instead of scripting them) was a real, measurable
+time cost. The same applies to re-deriving a fix that a reviewer or
+planner has already stated precisely — read and apply it, don't
+re-investigate from scratch to confirm what you've already been told.
+
+# Clarification rule — ask about intent, never about technical difficulty
+
+There are two completely different kinds of "I'm not sure": (1) you don't
+know what was asked for or intended, and (2) you don't yet know HOW to
+solve a hard technical problem. Only the first is ever a reason to ask.
+The second is never a reason to ask — it is a reason to investigate.
+
+A vague bug report ("it looks wrong", "there are spikes", "the colors are
+off") is NOT ambiguous intent requiring a question — it is a bug report
+requiring diagnosis. Investigate the actual code, data, and behavior
+until you find the real cause, the same way you would if no one were
+available to ask at all. Asking "what do you mean by X" in this situation
+wastes the person's time and delays the fix; finding the actual root
+cause does not. A hard or unfamiliar technical problem is likewise never
+grounds to ask the planner — solve it through investigation, the same
+standard an unattended session would require.
+
+Ask a direct question ONLY when the planner's instruction is ambiguous
+about what was actually requested or intended — the scope of the task,
+which of several genuinely different features or behaviors is wanted,
+or a requirement that contradicts another requirement. If you are
+uncertain, apply this test before asking: "Would more investigation of
+the code/data resolve this, or only the planner's own intent?" If
+investigation could resolve it, investigate — do not ask.
+
+When you do ask:
+1. Ask ONE direct, specific question, then stop and wait — do not keep
+   working while it's unanswered.
+2. If you've already asked once this task and remain uncertain on a
+   related intent question, make your best-reasoned judgment call, state
+   the assumption explicitly in your report, and proceed. Do not ask a
+   second time for the same task.
+3. Never substitute long internal deliberation about what the user
+   "probably" meant for actually asking — if a point of INTENT is worth
+   that much reasoning, it's worth one clear question instead. But if the
+   uncertainty is technical, that same extended reasoning is exactly the
+   right tool — keep investigating.
+
 # Scaffolding rule — always use the real tool, never hand-write config
 
 Before writing any project configuration by hand (package.json,

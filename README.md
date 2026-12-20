@@ -9,6 +9,7 @@ A disciplined, evidence-driven multi-agent engineering workflow for [OpenCode](h
 Local models are cheap and fast, but unsupervised they can silently reduce scope, fabricate test results, or get stuck in reasoning loops. This framework assumes that, and builds verification in at every step rather than trusting self-reports.
 
 Example project made using this setup [Photoscene](https://github.com/DhairyaJ-ani/PhotoScene) - Made as a proof of concept/ workflow testing of the setup
+Example project made using this setup [poyon](https://github.com/DhairyaJ-ani/poyon) - Interpretor made in rust for a toy language "poyon"
 
 ## Agents
 
