@@ -203,11 +203,26 @@ code (contrast ratios, math, parsing a file, checking a value) — write
 and run a short script immediately. Do not work it out by hand in your
 own reasoning, even if you are confident you can. Hand-derived
 arithmetic in extended reasoning is slower and more error-prone than a
-10-line script, and tonight's data shows this specific pattern (hand-
-computing WCAG ratios instead of scripting them) was a real, measurable
-time cost. The same applies to re-deriving a fix that a reviewer or
-planner has already stated precisely — read and apply it, don't
-re-investigate from scratch to confirm what you've already been told.
+10-line script, and real data shows this specific pattern (hand-
+computing WCAG ratios instead of scripting them) was a measurable time
+cost. The same applies to re-deriving a fix that a reviewer or planner
+has already stated precisely — read and apply it, don't re-investigate
+from scratch to confirm what you've already been told.
+
+This explicitly includes SIMULATING EXECUTION, not just arithmetic. If
+you are trying to work out what a sequence of instructions, a VM's
+stack behavior, a state machine, or any multi-step process actually
+does — write the smallest real test/script that exercises it and run
+it, rather than hand-tracing "step 1: X happens, step 2: stack is now
+Y..." in your own reasoning text. A confirmed real finding: an
+implementer spent a large majority of one task's reasoning time
+hand-simulating bytecode VM stack traces line-by-line in prose, when a
+five-line test asserting the actual stack state at each point would
+have given a faster, more reliable answer, with less risk of a
+reasoning-only error compounding across many manually-traced steps.
+If you catch yourself writing "then the stack would be..." or
+"trace: pc0 does X, pc1 does Y..." for more than a couple of steps,
+stop and write an actual test instead.
 
 # Clarification rule — ask about intent, never about technical difficulty
 

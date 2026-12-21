@@ -1,7 +1,7 @@
 ---
 description: Read-only Qwen repository investigator for code discovery, execution tracing and evidence collection.
 mode: subagent
-model: ollama/qwen3-coder:30b
+model: ollama/qwen4-64k-fastlane
 permissions:
   - action: "*"
     resource: "*"

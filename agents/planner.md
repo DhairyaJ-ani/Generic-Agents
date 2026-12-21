@@ -61,6 +61,12 @@ permissions:
     resource: "*"
     effect: deny
   - action: edit
+    resource: "AGENT_PERFORMANCE.md"
+    effect: allow
+  - action: edit
+    resource: "**/AGENT_PERFORMANCE.md"
+    effect: allow
+  - action: edit
     resource: "WORKFLOW_STATE.md"
     effect: ask
   - action: edit
@@ -213,16 +219,17 @@ Use reviewer after each meaningful implementation unit. Use browser-qa for appli
 
 # Implementer model selection
 
-Before dispatching the implementer, decide which local model to use,
-per templates/MODES.md's "Implementer model selection within Budget mode"
+Before dispatching the implementer, decide which local lane to use, per
+templates/MODES.md's "Implementer model selection within Budget mode"
 section:
-- Default to the stronger/slower model (qwen4-64k) whenever the task
-  requires the implementer to make any design decision, infer an
-  undocumented convention, or exercise judgment you have not already fully
-  specified in the work order.
-- Only use the faster model (qwen36-64k) when you have already fully
-  specified the exact approach in the work order, with no remaining
-  decisions for the implementer to make.
+- Default to qwen4-64k (main lane) whenever the task requires the
+  implementer to make any design decision, infer an undocumented
+  convention, or exercise judgment you have not already fully specified
+  in the work order.
+- Only use qwen4-64k-fastlane when you have already fully specified the
+  exact approach in the work order, with no remaining decisions for the
+  implementer to make.
+- qwen36-64k has been removed entirely and must not be referenced.
 - This is a starting heuristic, not verified knowledge about every
   possible task. Before dispatching, check templates/MODEL_NOTES.md for
   any recorded finding specific to the model and task type you're about

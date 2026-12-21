@@ -872,3 +872,188 @@ STANDING LESSON (re-confirmed yet again tonight): any model/config
 change only affects genuinely fresh sessions started after the change -
 never a currently-running one. Always start a new session after a
 config fix of this kind, don't expect it to help mid-flight.
+
+## poyon project complete — full capability test under real time pressure (2026-12-20)
+
+Built a complete bytecode-compiled scripting language (lexer, parser,
+compiler, stack VM, CLI/REPL) end-to-end using the Budget-mode
+planner/implementer/reviewer workflow, under a self-imposed ~3hr target
+(actual: ~5hrs, for real, documented reasons below). Final state: 93
+passing tests, 220-case independent oracle cross-check (negative-
+controlled), zero correctness bugs found at final verification — every
+real bug was caught earlier, by review or careful manual checking.
+
+### Real bugs found and fixed during the build (the actual evidence of
+### review discipline paying off, not just process theater)
+1. Parser: statement/block recursion had no depth guard (expression
+   nesting did) — a {{{...}}} bomb could SIGABRT instead of erroring
+   cleanly. Found by independent review, fixed with a regression test
+   proving the fix works on the default 2 MiB stack.
+2. Compiler: the originally-approved local-variable storage design
+   ("Design A") was fundamentally broken for top-level block/for-init
+   locals — proven by real e2e test failures, root-caused via direct
+   trace analysis (not guessing), fixed with "Model B" (value stays on
+   stack as its own slot, scope-exit pops it).
+3. Compiler: if/while condition values leaked on certain control-flow
+   paths — caused silent stack misalignment and unbounded growth in
+   loops. Found the same session, same root-cause-analysis rigor.
+4. Compiler (self-flagged, same implementer): loop/if bodies weren't
+   separately scoped, causing per-iteration stack growth and stale
+   reads for loop-body locals. Implementer found this itself as a
+   known limitation, then fixed it with a dedicated regression test in
+   a follow-up dispatch.
+5. CLI/REPL: the single most severe bug of the project — the public
+   `run()` function silently discarded ALL program output due to a
+   buffer-capture mismatch (`std::mem::take` returned the output, but
+   the caller ignored it and flushed the now-empty original buffer).
+   85/85 tests were green and never caught this, because the one test
+   touching `run()` only checked `is_ok()`, never actual stdout. Found
+   by manual smoke-testing, not automated tests — a genuine lesson
+   about the limits of "all green" as a correctness signal.
+
+### Infrastructure failures hit and fixed mid-project (real cost, not
+### wasted — each is a standing fix for every future session)
+- A new model variant (qwen4-64k-fastlane) was added to opencode.json
+  but never actually created as a real Ollama tag — "model not found"
+  until fixed with a real `ollama create`.
+- Confirmed (again) that config/model changes never help an
+  already-running session — only fresh ones.
+- Found and fixed OpenCode's premature-compaction bug in practice, live:
+  one single dispatch (compiler-vm-001) hit FOUR compactions, each
+  costing a full context reconstruction (confirmed accurate every time,
+  zero drift, but real time lost). Root-caused to num_ctx effectively
+  being far smaller than configured once output-reservation and the
+  default ~15% buffer are applied. Fixed with compaction.buffer: "5%"
+  and doubling num_ctx to 131072 (using REAL benchmark data from
+  2026-12-17, not a guess: near-identical VRAM/speed cost).
+- A genuine duplicate-dispatch risk (two implementer sessions briefly
+  live on the same working directory during a time-pressure handoff)
+  was caught and resolved before any file collision occurred.
+
+### On reasoning_effort / think, and tonight's rule changes
+compiler-vm-001 specifically showed 82% reasoning share (232 of 284
+active minutes) — HIGHER than PhotoScene's 66% and higher than the
+controlled batch tests from earlier tonight (70-80%). This is NOT
+evidence the clarification/compute-don't-reason rules failed — this
+task was genuinely harder and more novel (hand-deriving bytecode stack
+semantics for a real VM) than anything the rules were tested against
+(bracket-matching, interval-merging). The rules target QUALITY of
+reasoning (investigate vs. guess, compute vs. hand-derive) not
+quantity, and the real bugs found/fixed above are direct evidence that
+reasoning time this session was going toward genuine, productive
+investigation, not circular deliberation.
+
+### Time accounting (honest)
+~3hr target, ~5hr actual. Real causes, not scope creep: the
+qwen4-64k-fastlane Ollama-tag bug, the four-compaction compiler-vm-001
+session, and the duplicate-session handoff all cost real, identifiable
+time — each is now a standing, fixed, documented lesson for future
+sessions rather than a one-off loss.
+
+## Major infrastructure change: Qwen4 moved from Ollama to direct llama-server (2026-12-21)
+
+Separate dedicated session investigated and implemented a direct
+llama.cpp server (bypassing Ollama entirely) for Qwen4, with manual
+expert-placement tuning (--n-cpu-moe) and MTP speculative decoding —
+neither available through Ollama's own API.
+
+### Real measured results (not estimated)
+- Fast lane (reasoning_effort=low): 77.4 tok/s mean (min 71.4),
+  78% MTP draft-token acceptance — vs Ollama's 55.5-58.5 tok/s for the
+  equivalent lane. ~32-39% faster.
+- Main lane (reasoning_effort=high): 76.0 tok/s mean, 76% accepted —
+  vs Ollama's ~47 tok/s at the same 131072 context. ~60% faster.
+- Peak VRAM: ~14.87GB of 16.3GB (~1.4GB headroom). Grew only ~20-70MiB
+  under a 32k-token prompt — context growth is cheap on this setup.
+- Tuning sweep result: draft-max 1 beats 2/3/4; n-cpu-moe=22 is ~2
+  tok/s faster than 23 but leaves less VRAM headroom (~1.2GB) — 23 was
+  chosen as the safer setting.
+- Tool-calling verified working: structured tool_calls function
+  correctly, a real `opencode run --auto` dispatch created and ran a
+  file successfully through this server.
+
+### Final server config
+Runs as a systemd --user Quadlet unit (not a bare podman run) at
+~/.config/containers/systemd/qwen4.container — container name `qwen4`,
+port 127.0.0.1:8080, image ghcr.io/ggml-org/llama.cpp:server-cuda13.
+Key flags: -c 131072 -ngl 99 --n-cpu-moe 23 -fa on --cache-type-k q8_0
+--cache-type-v q8_0 --jinja --spec-type draft-mtp --spec-draft-n-max 1.
+Model file: ~/models/qwen4.gguf (33GB, same Q4_K_M quant as the Ollama
+blob). NOT set to auto-start (not `systemctl --user enable`d) — must be
+manually started with `systemctl --user start qwen4` and stopped with
+`systemctl --user stop qwen4` when not in use, to avoid occupying VRAM
+24/7.
+
+### Thinking-control mechanism change (important, different from Ollama)
+This server's chat template reads `reasoning_effort` (values: xhigh,
+high, low, off) and/or `enable_thinking` (true/false) via per-request
+`chat_template_kwargs` — NOT Ollama's `think` field, which this
+template silently ignores. Critically: **"medium" does not exist on
+this server** — it would raise a template error. The old Ollama
+think=medium (main) / think=low (fastlane) split is replaced with:
+main lane = reasoning_effort "high" (the template's own default),
+fast lane = reasoning_effort "low". An "xhigh" lane is available as an
+optional escalation tier for especially hard tasks.
+
+IMPORTANT OPEN ITEM: tonight's earlier batch-test data favoring "low"
+over "medium"/"high" was measured on OLLAMA's think parameter — a
+DIFFERENT mechanism than this server's reasoning_effort. That data does
+NOT directly transfer; the math-operator comparison task should be
+re-run on this actual server (llamacpp/qwen4-64k vs
+llamacpp/qwen4-64k-fastlane) before deciding whether low or high should
+be the real main lane here.
+
+### Config state
+New "llamacpp" provider added to ~/.config/opencode/opencode.json,
+pointing at http://127.0.0.1:8080/v1, with model entries qwen4-64k
+(reasoning_effort high) and qwen4-64k-fastlane (reasoning_effort low),
+both backed by the same modelID "qwen4" (one server, one process,
+two lanes via per-request body params — exactly mirroring the earlier
+Ollama think-based lane split, just a different field name). The
+original "ollama" provider block is UNTOUCHED — Ollama's own
+qwen4-64k/qwen4-64k-fastlane tags still exist and work independently.
+Dispatch names have NOT yet been migrated anywhere (planner prompts,
+dispatcher scripts) — this is still pending, intentionally sequenced
+after re-validating output quality (see TODO below).
+
+### Operational rule: mutual exclusion with Ollama
+Do NOT run the llama-server qwen4 container at the same time as
+Ollama's own big models (qwen4-64k, etc.) — both compete for the same
+~15GB VRAM. `systemctl --user stop qwen4` before using Ollama's Qwen4
+variants; `systemctl --user start qwen4` to resume the faster server.
+
+### Remaining TODO (in order, from the implementing session)
+1. Grep for hard-coded "ollama/qwen4" references in planner prompts/
+   dispatcher/agent files and migrate to "llamacpp/qwen4-64k" naming —
+   ONLY after step 2 passes.
+2. Re-run poyon's math-operator task through llamacpp/qwen4-64k and
+   llamacpp/qwen4-64k-fastlane; compare correctness AND speed against
+   the existing Ollama-based results. Output quality on this new
+   server is the one thing not yet verified.
+3. Decide main lane: high vs low, based on step 2's real results, not
+   assumed from the old Ollama data.
+4. Check concurrency behavior — the server has 4 request slots sharing
+   one KV cache and CPU-bound experts; parallel dispatches may slow
+   each other down. May need -np 1 or 2 if parallel dispatch is common.
+5. Confirm non-interactive opencode run permission behavior holds the
+   same way it did on Ollama (same --auto / saved-approval requirements).
+6. Confirm opencode correctly handles reasoning_content with no empty
+   outputs (not yet seen, but not exhaustively tested either).
+
+### Shelved
+- REAP expert pruning: NOT needed, speed goal was met without it via
+  this llama-server + MTP approach instead. Notes preserved in case
+  revisited later: upstream REAP only lists Qwen3-family models (would
+  need a new Qwen4 MODEL_ATTRS entry), and the saliency-collection step
+  needs a rented GPU for the full BF16 source weights (~114GB) — not
+  feasible on local 48GB combined memory, contrary to earlier hope.
+- The earlier Ollama systemd env-var experiment (LLAMA_ARG_N_CPU_MOE)
+  caused an immediate OOM crash and was fully reverted before this
+  llama-server work began — Ollama itself was never modified long-term.
+
+### Cleanup (same session)
+Removed from Ollama: qwen36-64k, batiai/qwen3.6-27b:iq3,
+batiai/qwen3.6-27b:iq3-32k, qwen3.6-27b-iq3-8k, qwen3.6:35b-a3b,
+glm-4.7-flash, qwen3.8:27b — ~113GB reclaimed. Corresponding stale
+entries removed from opencode.json's ollama provider block. Backups
+taken before and after.

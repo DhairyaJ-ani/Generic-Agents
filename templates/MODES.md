@@ -35,39 +35,38 @@ For Low-risk work, the planner may explicitly define a proportionate review appr
 
 ## Implementer model selection within Budget mode
 
-Two local implementers are available: `qwen4-64k` (slower, stronger
-independent judgment — verified on multi-step tasks requiring real design
-decisions, e.g. inferring conventions from existing code, catching
-Suspense/async requirements, flagging architecture choices for sign-off)
-and `qwen36-64k` (faster, reliable on fully-specified, mechanical work, but
-weaker at catching its own subtle errors on open-ended tasks per
-MODEL_NOTES.md).
+Two Ollama lanes of the same underlying model are available: `qwen4-64k`
+(main lane, think=medium) and `qwen4-64k-fastlane` (fast lane, think=low).
+qwen36-64k was removed from use and deleted entirely (2026-12-20/21) after
+being marked NOT RECOMMENDED — do not reference or dispatch it.
 
-qwen36-64k is currently NOT RECOMMENDED as a default implementer choice
-(2026-12-19): on its one real test (PhotoScene frontend, a task explicitly
-pre-scoped as fully-specified/Low risk), it hand-wrote a broken scaffold
-and self-reported 4 of 5 acceptance criteria incorrectly, including a real
-functional bug. Do not dispatch it by default going forward without the
-user explicitly opting in for a specific task — see MODEL_NOTES.md for the
-full finding.
+Default to `qwen4-64k` (main) whenever the task requires the implementer
+to make any design decision, infer an undocumented convention, or
+exercise judgment you have not already fully specified in the work
+order.
 
-Default to `qwen4-64k` for any task where the planner has not already fully
-specified the approach — i.e. where the implementer itself needs to design
-part of the solution, infer conventions, or make a judgment call the
-planner hasn't pre-decided.
+Use `qwen4-64k-fastlane` only when you have already fully specified the
+exact approach in the work order, with no remaining decisions for the
+implementer to make — this is the same condition as the Low-risk fast
+lane in RISK_CLASSIFICATION.md, and in practice the two should usually
+coincide.
 
-Switch to `qwen36-64k` only when ALL of the following hold:
-- The planner (or a prior qwen4-64k preflight) has already fully specified
-  the exact approach — no remaining design decisions, just execution.
-- The task is small and mechanical (e.g. applying an already-decided
-  pattern to several similar files, writing tests for already-specified
-  behavior, straightforward refactors with a clear before/after).
-- The task does not require inferring undocumented conventions from
-  existing code or catching subtle framework-specific requirements.
+Real evidence so far (2026-12-20/21, see MODEL_NOTES.md for full data):
+- A 5-trial-per-mode controlled batch test on a well-specified but
+  non-trivial task (interval merging with real edge cases) showed
+  fastlane (think=low) had the lowest mean reasoning time of any tested
+  setting, with zero quality regressions across all 10 verified trials
+  (500 random test cases each).
+- On a genuinely harder, open-ended task (adding new operators/builtins
+  to poyon's compiler/VM, touching 4+ files with real design decisions),
+  qwen4-64k (main) completed the work correctly, caught and fixed a real
+  self-introduced bug, and passed independent review with ACCEPT — in
+  52m38s. qwen4-64k-fastlane has NOT yet been run on an equivalently
+  hard task — that comparison is still an open item, not yet concluded.
 
-When in doubt, stay on `qwen4-64k` — the cost of a slower but more careful
-implementer is lower than the cost of a fast implementer missing a subtle
-correctness issue that then requires rework.
+Until that harder-task comparison exists, default to qwen4-64k (main)
+for anything with real design latitude, and treat qwen4-64k-fastlane as
+proven only for well-specified, mechanical work.
 
 Record which model was used and why in AGENT_PERFORMANCE.md for every task,
 so this policy can be revised based on real evidence over time.
